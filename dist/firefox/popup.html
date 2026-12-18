@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  :root { color-scheme: dark; }
+  body {
+    width: 340px; margin: 0; padding: 14px;
+    font: 13px/1.45 -apple-system, system-ui, sans-serif;
+    background: #0f1419; color: #e4e4e4;
+  }
+  h1 { font-size: 15px; margin: 0 0 2px; color: #ff6b35; }
+  .sub { color: #888; font-size: 11px; margin-bottom: 12px; }
+  label { display: block; font-size: 11px; color: #888; margin: 8px 0 3px; }
+  input, select, button {
+    font: inherit; width: 100%; box-sizing: border-box;
+    background: #1a1f26; color: #e4e4e4; border: 1px solid #2d3748;
+    border-radius: 6px; padding: 7px 9px;
+  }
+  button {
+    background: #ff6b35; color: #0f1419; border: none; font-weight: 600;
+    margin-top: 12px; cursor: pointer;
+  }
+  button:disabled { opacity: .5; cursor: default; }
+  .samples { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0 2px; }
+  .samples button {
+    width: auto; margin: 0; padding: 4px 8px; font-size: 11px; font-weight: 500;
+    background: #1a1f26; color: #a78bfa; border: 1px solid #2d3748;
+  }
+  #out { margin-top: 12px; min-height: 20px; }
+  .floor { font-size: 20px; color: #4ade80; font-weight: 700; }
+  .meta { color: #888; font-size: 11px; margin-top: 2px; }
+  .err { color: #f87171; font-size: 12px; white-space: pre-wrap; }
+  a { color: #60a5fa; }
+  .row2 { display: flex; gap: 8px; }
+  .row2 > div { flex: 1; }
+</style>
+</head>
+<body>
+  <h1>Perandus Price Helper</h1>
+  <div class="sub">Price-check via your own PoE trade session.</div>
+
+  <div class="samples" id="samples"></div>
+
+  <div class="row2">
+    <div><label>Unique name</label><input id="name" placeholder="Morior Invictus"></div>
+    <div><label>Base type</label><input id="base" placeholder="Grand Regalia"></div>
+  </div>
+  <label>League</label>
+  <select id="league">
+    <option>Conquerors of Wraeclast</option>
+    <option>HC Conquerors of Wraeclast</option>
+    <option>Standard</option>
+    <option>Hardcore</option>
+  </select>
+
+  <button id="go">Fetch floor</button>
+  <div id="out"></div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

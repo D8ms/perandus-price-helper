@@ -1,0 +1,153 @@
+// Perandus Price Helper — background service worker.
+//
+// This is the one privileged piece: it holds host_permissions for
+// pathofexile.com, so its fetches are exempt from the same-origin policy and
+// carry the user's PoE cookies (their session + Cloudflare clearance). The page
+// cannot do this; it can only ASK (via the content script) and RECEIVE.
+//
+// SECURITY: the page never supplies a URL — it supplies a trade query BODY plus
+// {league, realm}, and the worker builds the trade URL itself from a fixed
+// per-realm template. That keeps the extension from being an open fetch proxy.
+//
+// DESIGN: the SITE owns the entire query (what to search, which filters, sort).
+// This worker knows nothing about item shapes or filters, so query/filter
+// changes on the trade site are site deploys and never require patching here.
+//
+// RATE: every request to pathofexile.com goes through one serialized queue with
+// a minimum gap, and we back off on 429 / X-Rate-Limit. Because queries run on
+// the contributor's own account, strict self-throttling is what keeps their
+// account from ever being flagged.
+
+// Cross-browser: Firefox exposes promise-based `browser.*`; Chromium exposes
+// `chrome.*` (promises in MV3). Prefer `browser` when present.
+const api = (typeof browser !== 'undefined') ? browser : chrome;
+
+const TRADE_ORIGIN = 'https://www.pathofexile.com';
+const MIN_GAP_MS = 400;      // floor between any two PoE requests
+const MAX_LISTINGS = 10;     // one fetch batch — enough for a floor, cheap on budget
+
+// ---- serialized, rate-aware request queue -------------------------------
+let chain = Promise.resolve();
+let nextAllowedAt = 0;
+
+function schedule(fn) {
+  const run = chain.then(async () => {
+    const wait = nextAllowedAt - Date.now();
+    if (wait > 0) await sleep(wait);
+    try {
+      return await fn();
+    } finally {
+      nextAllowedAt = Date.now() + MIN_GAP_MS;
+    }
+  });
+  // keep the chain alive even if this link rejects
+  chain = run.catch(() => {});
+  return run;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Honor GGG's rate headers: if a window is near-full or we got a 429, push the
+// next-allowed time out so the queue naturally paces itself.
+function absorbRateHeaders(res) {
+  if (res.status === 429) {
+    const retry = parseFloat(res.headers.get('Retry-After') || '5');
+    nextAllowedAt = Math.max(nextAllowedAt, Date.now() + retry * 1000);
+    return;
+  }
+  // X-Rate-Limit-Ip-State: "hits:period:restricted,..." — if any rule is close
+  // to its cap, add a little extra spacing.
+  const state = res.headers.get('X-Rate-Limit-Ip-State') || res.headers.get('X-Rate-Limit-Account-State');
+  const rules = res.headers.get('X-Rate-Limit-Ip') || res.headers.get('X-Rate-Limit-Account');
+  if (state && rules) {
+    try {
+      const used = state.split(',').map((s) => parseInt(s.split(':')[0], 10));
+      const cap = rules.split(',').map((s) => parseInt(s.split(':')[0], 10));
+      const tight = used.some((u, i) => cap[i] && u / cap[i] > 0.7);
+      if (tight) nextAllowedAt = Math.max(nextAllowedAt, Date.now() + 1500);
+    } catch (_) { /* header shape changed — ignore */ }
+  }
+}
+
+// ---- the trade2 loop: search -> fetch -> raw listings --------------------
+// Thin executor: lock the origin + path + realm, run the two-step
+// search->fetch on the user's session, return the raw price-sorted listings.
+// The site decides WHAT to search; we only decide WHERE (always the trade2 API).
+
+// Per-realm endpoint shape. PoE2 lives under /api/trade2 with a realm segment +
+// &realm= param; PoE1 lives under /api/trade with neither. The only trade-site
+// coupling in the whole extension.
+const REALM_API = {
+  poe2: {
+    search: (lg) => `${TRADE_ORIGIN}/api/trade2/search/poe2/${encodeURIComponent(lg)}`,
+    fetch:  (ids, id) => `${TRADE_ORIGIN}/api/trade2/fetch/${ids.join(',')}?query=${id}&realm=poe2`,
+    page:   (lg, id) => `${TRADE_ORIGIN}/trade2/search/poe2/${encodeURIComponent(lg)}/${id}`,
+  },
+  poe1: {
+    search: (lg) => `${TRADE_ORIGIN}/api/trade/search/${encodeURIComponent(lg)}`,
+    fetch:  (ids, id) => `${TRADE_ORIGIN}/api/trade/fetch/${ids.join(',')}?query=${id}`,
+    page:   (lg, id) => `${TRADE_ORIGIN}/trade/search/${encodeURIComponent(lg)}/${id}`,
+  },
+};
+
+async function priceCheck(payload) {
+  const league = String(payload.league || '').trim();
+  const ep = REALM_API[payload.realm] || REALM_API.poe2;
+  const query = payload.query;
+  if (!league) return { ok: false, error: 'missing league' };
+  if (!query || typeof query !== 'object') return { ok: false, error: 'missing query' };
+
+  // The site supplies the query BODY ({ query, sort, ... }); the worker builds
+  // the URL from a fixed per-realm template + validated league, never the page.
+  // 1) search
+  const search = await schedule(async () => {
+    const res = await fetch(ep.search(league), {
+      method: 'POST',
+      credentials: 'include',           // ride the user's PoE session
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(query),
+    });
+    absorbRateHeaders(res);
+    if (!res.ok) throw httpError(res.status, await safeText(res));
+    return res.json();
+  });
+
+  const ids = Array.isArray(search.result) ? search.result.slice(0, MAX_LISTINGS) : [];
+  const total = Array.isArray(search.result) ? search.result.length : 0;
+  const tradeUrl = ep.page(league, search.id);
+  if (ids.length === 0) {
+    return { ok: true, listings: [], total: 0, tradeUrl, at: Date.now() };
+  }
+
+  // 2) fetch the cheapest batch
+  const fetchUrl = ep.fetch(ids, search.id);
+  const detail = await schedule(async () => {
+    const res = await fetch(fetchUrl, { credentials: 'include' });
+    absorbRateHeaders(res);
+    if (!res.ok) throw httpError(res.status, await safeText(res));
+    return res.json();
+  });
+
+  // 3) return the raw fetch listings VERBATIM, in the API's price-sorted order.
+  //    The worker interprets nothing — the site reads price/currency/any field,
+  //    so reading a different field later never needs an extension patch.
+  return { ok: true, listings: Array.isArray(detail.result) ? detail.result : [], total, tradeUrl, at: Date.now() };
+}
+
+function httpError(status, text) {
+  const e = new Error(`PoE trade API ${status}`);
+  e.status = status;
+  e.detail = text ? text.slice(0, 300) : '';
+  return e;
+}
+async function safeText(res) { try { return await res.text(); } catch (_) { return ''; } }
+
+// ---- message entry point -------------------------------------------------
+// Used both by the popup (direct) and by the content script bridge.
+api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (!msg || msg.type !== 'PERANDUS_PRICE_CHECK') return false;
+  priceCheck(msg.payload || {})
+    .then((r) => sendResponse(r))
+    .catch((e) => sendResponse({ ok: false, error: e.message, status: e.status, detail: e.detail }));
+  return true; // async response
+});
