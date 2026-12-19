@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Perandus Price Helper",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Price-checks Path of Exile drops against the official trade API in your own session, so Perandus Ledger can show a market floor.",
   "permissions": ["storage"],
   "host_permissions": ["https://www.pathofexile.com/*"],
