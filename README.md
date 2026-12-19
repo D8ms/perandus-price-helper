@@ -1,34 +1,33 @@
 # Perandus Price Helper
 
-A small browser extension that price-checks Path of Exile 2 drops against the
-**official PoE2 trade API in your own logged-in session**, and feeds the result
-back to [Perandus Ledger](https://xddbsns.com) as a market floor.
+A small browser extension in support of [Perandus Ledger](https://xddbsns.com)
+that automates the logging and sharing of your manual price checks.
+Price checks are performed against the official PoE trade API in your own session.
 
 PoE2 has no public stash-tab API, so there's no automatic market price for
-uniques/gear the way PoE1 has. This extension fills that gap: when you click the
-↻ button next to a drop on Perandus Ledger, it runs the trade search **on your
-account**, reads the cheapest listings, and pins the floor. Because every
-contributor's lookups run on their own session, the work is spread across many
-players instead of hammering one server — that's the whole point.
+uniques/gear the way PoE1 tools do. This extension fills that gap: when you click the
+↻ button next to an item on Perandus Ledger, it runs the trade search **on your
+account**, reads the cheapest listings, and pins the floor.
 
 It is the same kind of tool as Awakened PoE Trade / Exiled Exchange: it uses the
-sanctioned trade API, honors rate limits, and only ever acts when you click.
+sanctioned trade API, honors rate limits, and runs a lookup only in response to
+a click.
 
 ## Privacy
 
-- It talks to **one** site: `pathofexile.com` (the trade API). Nothing else.
-- It uses **your existing PoE login** (cookies) — there's no account setup, and
-  it never sees or stores your password or session token.
-- It stores a small price cache in the browser's local extension storage. No
-  analytics, no external servers of its own.
-- It only runs its on-page button on `xddbsns.com` (and `localhost` for devs).
+- It talks to **one** site: `pathofexile.com` (the trade API).
+- It uses **your existing PoE login** via browser cookies; it never sees
+  passwords or sensitive information like session tokens.
+- No analytics; the only details sent are trade API requests and responses.
+- It only runs its on-page button on `xddbsns.com`.
+- A lookup only fires on a genuine click of the ↻ button.
 
 ## Install
 
-The extension isn't in the web stores yet — install it unpacked (takes a minute).
-Works on Windows, macOS, and Linux — it's the same files on every OS.
+This extension is not on web stores. Installation is manual and fast.
+Works on Windows, macOS, and Linux.
 
-**Get the files** either way:
+**Get the files** one of two ways:
 - **Ready-made zips (easiest):** grab `chrome.zip` or `firefox.zip` from the
   [latest release](https://github.com/D8ms/perandus-price-helper/releases/latest).
 - **Or** clone/download this repo and use the `dist/chrome` / `dist/firefox` folders.
@@ -69,7 +68,7 @@ clicking one fills the floor from trade.
 ## For developers
 
 ```
-src/            shared source (background worker, content bridge, popup)
+src/            shared source (background worker, content bridge)
 manifests/      per-browser manifest.json (chrome.json, firefox.json)
 build.mjs       assembles dist/<browser>/ — zero dependencies
 dist/           built, loadable extensions (committed so testers need no build)
@@ -95,6 +94,6 @@ Perandus page  --postMessage-->  content.js  --runtime msg-->  background worker
 ```
 
 The background worker is the only privileged piece (it holds the host
-permission). The page never hands it a URL — only `{name, base, league}` — so it
+permission). The page never hands it a URL — only `{league, query, realm}` — so it
 can't be used as a general cross-origin fetch proxy. All trade requests go
 through one serialized, rate-limit-aware queue.

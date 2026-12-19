@@ -24,12 +24,39 @@
     if (!data || typeof data !== 'object') return;
 
     if (data.type === 'PERANDUS_PING') {
-      window.postMessage({ type: 'PERANDUS_PONG' }, window.location.origin);
+      // Announce ourselves only when enabled, so the site hides its ↻ buttons
+      // while the helper is toggled off (default on; still PONG if the read
+      // fails, so a storage hiccup never silently disables the tool).
+      const pong = () => window.postMessage({ type: 'PERANDUS_PONG' }, window.location.origin);
+      try {
+        api.storage.local.get('enabled').then((o) => { if (o.enabled !== false) pong(); }, pong);
+      } catch (_) { pong(); }
       return;
     }
 
     if (data.type === 'PERANDUS_PRICE_CHECK') {
       const id = data.id;
+
+      // Require a recent real user gesture in this page before touching the
+      // user's trade session. A genuine click on a Perandus button produces
+      // transient activation; a script firing on an idle page (an ad, injected
+      // or compromised code) has none and is refused here. This does NOT prove
+      // the click landed on our button — activation is a ~5s window for ANY
+      // gesture — but it stops autonomous/background lookups, which is the case
+      // that could quietly burn a contributor's trade rate limit. Every real
+      // caller posts its request synchronously inside the click handler (the
+      // "fetch whole pool" batch included — its pacing happens later in the
+      // background queue), so the honest path is never rejected. Enforced only
+      // where the API exists, so older engines degrade to prior behavior.
+      const ua = (typeof navigator !== 'undefined') && navigator.userActivation;
+      if (ua && !ua.isActive) {
+        window.postMessage(
+          { type: 'PERANDUS_PRICE_RESULT', id, result: { ok: false, error: 'ignored: no user gesture' } },
+          window.location.origin,
+        );
+        return;
+      }
+
       // The page sends { league, query, realm? }. The background builds the URL
       // itself from a fixed per-realm template — the page can never specify one.
       const payload = data.payload && typeof data.payload === 'object' ? data.payload : {};

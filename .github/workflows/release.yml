@@ -1,0 +1,36 @@
+name: release
+
+# Build the loadable zips and attach them to a GitHub Release whenever you push
+# a version tag (e.g. `git tag v0.4.1 && git push origin v0.4.1`). The zips are
+# NOT committed to the repo (they're build output); this is what makes the
+# README's `releases/latest` link resolve to real downloads.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write   # needed to create the release + upload assets
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build dist/ and zips
+        run: node build.mjs   # writes dist/chrome.zip + dist/firefox.zip
+
+      - name: Create release and attach zips
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/chrome.zip dist/firefox.zip \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes

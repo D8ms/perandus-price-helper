@@ -142,12 +142,42 @@ function httpError(status, text) {
 }
 async function safeText(res) { try { return await res.text(); } catch (_) { return ''; } }
 
+// ---- enable / disable (toolbar icon toggle) ------------------------------
+// There is no popup: clicking the toolbar icon flips the helper on/off. When
+// off, the content script stops answering the detect ping (so the site hides
+// its ↻ buttons) and the background refuses any lookup. The state persists in
+// local storage and is reflected on the icon as a badge + tooltip.
+const ENABLED_KEY = 'enabled';
+async function isEnabled() {
+  try { const o = await api.storage.local.get(ENABLED_KEY); return o[ENABLED_KEY] !== false; }
+  catch (_) { return true; }   // default on
+}
+async function reflect(enabled) {
+  try {
+    await api.action.setBadgeText({ text: enabled ? '' : 'off' });
+    await api.action.setBadgeBackgroundColor({ color: '#555' });
+    await api.action.setTitle({
+      title: `Perandus Price Helper — ${enabled ? 'on (click to disable)' : 'off (click to enable)'}`,
+    });
+  } catch (_) { /* action API unavailable — ignore */ }
+}
+api.action.onClicked.addListener(async () => {
+  const next = !(await isEnabled());
+  try { await api.storage.local.set({ [ENABLED_KEY]: next }); } catch (_) {}
+  await reflect(next);
+});
+isEnabled().then(reflect);   // show current state whenever the worker starts
+
 // ---- message entry point -------------------------------------------------
-// Used both by the popup (direct) and by the content script bridge.
+// The content-script bridge forwards price-check requests here. Refuse while
+// the helper is toggled off; otherwise run the lookup on the user's session.
 api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || msg.type !== 'PERANDUS_PRICE_CHECK') return false;
-  priceCheck(msg.payload || {})
-    .then((r) => sendResponse(r))
-    .catch((e) => sendResponse({ ok: false, error: e.message, status: e.status, detail: e.detail }));
+  isEnabled().then((on) => {
+    if (!on) { sendResponse({ ok: false, error: 'helper disabled' }); return; }
+    priceCheck(msg.payload || {})
+      .then((r) => sendResponse(r))
+      .catch((e) => sendResponse({ ok: false, error: e.message, status: e.status, detail: e.detail }));
+  });
   return true; // async response
 });
