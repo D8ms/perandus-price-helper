@@ -51,9 +51,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // next-allowed time out so the queue naturally paces itself.
 function absorbRateHeaders(res) {
   if (res.status === 429) {
-    const retry = parseFloat(res.headers.get('Retry-After') || '5');
-    nextAllowedAt = Math.max(nextAllowedAt, Date.now() + retry * 1000);
-    return;
+    // Relay exactly what GGG tells us. Retry-After is in seconds (the trade API
+    // uses the integer form, not an HTTP date); parse it, but only treat it as
+    // real when the header was present and numeric — never invent a value.
+    const raw = res.headers.get('Retry-After');
+    const parsed = raw == null ? NaN : parseFloat(raw);
+    const retry = Number.isFinite(parsed) ? parsed : null;
+    // Pace the queue regardless: use the stated wait, or a small default when
+    // the header is missing so we still back off. The default is internal only.
+    nextAllowedAt = Math.max(nextAllowedAt, Date.now() + (retry != null ? retry : 5) * 1000);
+    return retry; // the stated seconds to wait, or null if GGG sent none
   }
   // X-Rate-Limit-Ip-State: "hits:period:restricted,..." — if any rule is close
   // to its cap, add a little extra spacing.
@@ -107,8 +114,8 @@ async function priceCheck(payload) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(query),
     });
-    absorbRateHeaders(res);
-    if (!res.ok) throw httpError(res.status, await safeText(res));
+    const retryAfter = absorbRateHeaders(res);
+    if (!res.ok) throw httpError(res.status, await safeText(res), retryAfter);
     return res.json();
   });
 
@@ -123,8 +130,8 @@ async function priceCheck(payload) {
   const fetchUrl = ep.fetch(ids, search.id);
   const detail = await schedule(async () => {
     const res = await fetch(fetchUrl, { credentials: 'include' });
-    absorbRateHeaders(res);
-    if (!res.ok) throw httpError(res.status, await safeText(res));
+    const retryAfter = absorbRateHeaders(res);
+    if (!res.ok) throw httpError(res.status, await safeText(res), retryAfter);
     return res.json();
   });
 
@@ -134,10 +141,14 @@ async function priceCheck(payload) {
   return { ok: true, listings: Array.isArray(detail.result) ? detail.result : [], total, tradeUrl, at: Date.now() };
 }
 
-function httpError(status, text) {
+function httpError(status, text, retryAfter) {
   const e = new Error(`PoE trade API ${status}`);
   e.status = status;
   e.detail = text ? text.slice(0, 300) : '';
+  // Seconds the user must wait before retrying, exactly as GGG's Retry-After
+  // stated it (429 only; null/absent when it sent none). The page UI reads
+  // this to show how long the wait is, whatever GGG says it is.
+  if (retryAfter != null) e.retryAfter = retryAfter;
   return e;
 }
 async function safeText(res) { try { return await res.text(); } catch (_) { return ''; } }
@@ -177,7 +188,7 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!on) { sendResponse({ ok: false, error: 'helper disabled' }); return; }
     priceCheck(msg.payload || {})
       .then((r) => sendResponse(r))
-      .catch((e) => sendResponse({ ok: false, error: e.message, status: e.status, detail: e.detail }));
+      .catch((e) => sendResponse({ ok: false, error: e.message, status: e.status, detail: e.detail, retryAfter: e.retryAfter }));
   });
   return true; // async response
 });
