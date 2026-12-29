@@ -119,11 +119,19 @@ async function priceCheck(payload) {
     return res.json();
   });
 
-  const ids = Array.isArray(search.result) ? search.result.slice(0, MAX_LISTINGS) : [];
-  const total = Array.isArray(search.result) ? search.result.length : 0;
+  // Which 10-id slice to fetch. Default 0 = the cheapest page (behavior
+  // unchanged for every existing caller). The site pages DEEPER by passing
+  // fetchOffset (10, 20, …) against the SAME query, so it can walk past a
+  // query it can no longer grow (e.g. a huge NOT block near the complexity
+  // limit) one page at a time. `total` is the id-list length, so the caller
+  // knows when it has reached the end.
+  const all = Array.isArray(search.result) ? search.result : [];
+  const offset = (Number.isInteger(payload.fetchOffset) && payload.fetchOffset > 0) ? payload.fetchOffset : 0;
+  const ids = all.slice(offset, offset + MAX_LISTINGS);
+  const total = all.length;
   const tradeUrl = ep.page(league, search.id);
   if (ids.length === 0) {
-    return { ok: true, listings: [], total: 0, tradeUrl, at: Date.now() };
+    return { ok: true, listings: [], total, offset, tradeUrl, at: Date.now() };
   }
 
   // 2) fetch the cheapest batch
@@ -138,7 +146,7 @@ async function priceCheck(payload) {
   // 3) return the raw fetch listings VERBATIM, in the API's price-sorted order.
   //    The worker interprets nothing — the site reads price/currency/any field,
   //    so reading a different field later never needs an extension patch.
-  return { ok: true, listings: Array.isArray(detail.result) ? detail.result : [], total, tradeUrl, at: Date.now() };
+  return { ok: true, listings: Array.isArray(detail.result) ? detail.result : [], total, offset, tradeUrl, at: Date.now() };
 }
 
 function httpError(status, text, retryAfter) {
